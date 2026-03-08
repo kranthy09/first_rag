@@ -1,4 +1,10 @@
-import type { Document, Message, Session, SessionWithMessages } from "@/types";
+import type {
+  Analysis,
+  Document,
+  Message,
+  Session,
+  SessionWithMessages,
+} from "@/types";
 
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -19,10 +25,24 @@ async function apiFetch<T>(path: string, opts?: RequestInit): Promise<T> {
 }
 
 // Documents
-export async function uploadDocument(file: File): Promise<Document> {
+export async function checkDuplicate(
+  name: string
+): Promise<{ duplicate: boolean; doc_id?: number }> {
+  return apiFetch<{ duplicate: boolean; doc_id?: number }>(
+    `/documents/check?name=${encodeURIComponent(name)}`
+  );
+}
+
+export async function uploadDocument(
+  file: File,
+  role: "source" | "template" = "source"
+): Promise<Document> {
   const form = new FormData();
   form.append("file", file);
-  return apiFetch<Document>("/documents", { method: "POST", body: form });
+  return apiFetch<Document>(`/documents?role=${role}`, {
+    method: "POST",
+    body: form,
+  });
 }
 
 export async function listDocuments(): Promise<Document[]> {
@@ -61,6 +81,26 @@ export async function getSession(id: string): Promise<SessionWithMessages> {
 
 export async function deleteSession(id: string): Promise<void> {
   return apiFetch<void>(`/sessions/${id}`, { method: "DELETE" });
+}
+
+// Analyses
+export async function createAnalysis(
+  sessionId: string,
+  type: string
+): Promise<Analysis> {
+  return apiFetch<Analysis>(`/sessions/${sessionId}/analyses`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type }),
+  });
+}
+
+export async function listAnalyses(sessionId: string): Promise<Analysis[]> {
+  return apiFetch<Analysis[]>(`/sessions/${sessionId}/analyses`);
+}
+
+export async function getAnalysis(id: number): Promise<Analysis> {
+  return apiFetch<Analysis>(`/analyses/${id}`);
 }
 
 // Chat

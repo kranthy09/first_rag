@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import useSWR from "swr";
 import { listDocuments } from "@/lib/api";
 import type { Document } from "@/types";
 import { PageLayout } from "@/components/layout/PageLayout";
@@ -19,10 +20,7 @@ interface ToastItem {
 let toastSeq = 0;
 
 export default function DocumentsPage() {
-  const [documents, setDocuments] = useState<Document[]>([]);
-  const [loading, setLoading] = useState(true);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const pollRef = useRef<NodeJS.Timeout | null>(null);
 
   function addToast(message: string, type: "success" | "error") {
     const id = ++toastSeq;
@@ -33,44 +31,29 @@ export default function DocumentsPage() {
     setToasts((t) => t.filter((x) => x.id !== id));
   }
 
-  async function fetchDocuments() {
-    try {
-      const docs = await listDocuments();
-      setDocuments(docs);
-      return docs;
-    } catch {
-      // silently fail on background poll
-    } finally {
-      setLoading(false);
+  const { data: documents = [], isLoading, mutate } = useSWR<Document[]>(
+    "documents",
+    listDocuments,
+    {
+      refreshInterval: (data) => {
+        const needsPoll = data?.some(
+          (d) => d.status === "pending" || d.status === "processing"
+        );
+        return needsPoll ? 5000 : 0;
+      },
+      dedupingInterval: 2000,
     }
-  }
-
-  useEffect(() => {
-    fetchDocuments();
-  }, []);
-
-  // Auto-refresh every 5s while any doc is pending/processing
-  useEffect(() => {
-    const needsPoll = documents.some(
-      (d) => d.status === "pending" || d.status === "processing"
-    );
-    if (needsPoll) {
-      pollRef.current = setInterval(fetchDocuments, 5000);
-    } else {
-      if (pollRef.current) clearInterval(pollRef.current);
-    }
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-    };
-  }, [documents]);
+  );
 
   function handleUploaded(doc: Document) {
-    setDocuments((prev) => [doc, ...prev]);
+    mutate((prev = []) => [doc, ...prev], false);
     addToast(`"${doc.name}" uploaded — indexing started`, "success");
+    // revalidate after a short delay to pick up status changes
+    setTimeout(() => mutate(), 2000);
   }
 
   function handleDeleted(id: number) {
-    setDocuments((prev) => prev.filter((d) => d.id !== id));
+    mutate((prev = []) => prev.filter((d) => d.id !== id), false);
     addToast("Document deleted", "success");
   }
 
@@ -90,7 +73,7 @@ export default function DocumentsPage() {
           <h2 className="text-xs font-mono font-semibold text-gray-500 uppercase tracking-wider mb-3">
             All Documents
           </h2>
-          {loading ? (
+          {isLoading ? (
             <div className="border border-gray-100 rounded overflow-hidden">
               {[1, 2, 3].map((i) => (
                 <div

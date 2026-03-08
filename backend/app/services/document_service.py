@@ -9,18 +9,29 @@ from app.models.document import Document
 logger = structlog.get_logger()
 
 
+async def check_duplicate(
+    db: AsyncSession, name: str
+) -> Document | None:
+    result = await db.execute(
+        select(Document).where(Document.name == name)
+    )
+    return result.scalar_one_or_none()
+
+
 async def save_document(
     db: AsyncSession,
     name: str,
     mime_type: str,
     size_bytes: int,
     file_data: bytes,
+    role: str = "source",
 ) -> Document:
     doc = Document(
         name=name,
         mime_type=mime_type,
         size_bytes=size_bytes,
         file_data=file_data,
+        role=role,
         status="pending",
     )
     db.add(doc)

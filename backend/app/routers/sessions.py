@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
@@ -21,7 +21,11 @@ async def create_session(
 
 
 @router.get("", response_model=list[SessionOut])
-async def list_sessions(db: AsyncSession = Depends(get_db)) -> list[SessionOut]:
+async def list_sessions(
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> list[SessionOut]:
+    response.headers["Cache-Control"] = "private, max-age=10"
     sessions = await session_service.list_sessions(db)
     return [SessionOut.model_validate(s) for s in sessions]
 

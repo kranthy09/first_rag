@@ -1,9 +1,15 @@
 # CONTEXT.md — v2 (Analysis & Business Logic)
 
+> Extends v1/CONTEXT.md. Read v1/CONTEXT.md first for base architecture.
+> This file covers v2-specific additions: document roles, analysis workflows, performance, and key bug fixes.
+
+---
+
 ## 1. Project Summary
 
-RAG portal that lets users upload documents, chat with them, and run structured AI analyses.
-v2 adds: document roles, file deduplication, upload progress UX, and two analysis workflows.
+RAG portal that lets users upload documents with roles, chat with them, and run structured AI analyses. Templates define reference patterns; sources are evaluated or used as input content.
+
+v2 adds: document roles, MIME normalization, analysis workflows (fit + doc_generation), analysis timeline in chat, SWR caching, production build, generic LLM prompts.
 
 ---
 
@@ -12,10 +18,10 @@ v2 adds: document roles, file deduplication, upload progress UX, and two analysi
 | Layer | Technology |
 |---|---|
 | API | FastAPI, asyncpg, SQLAlchemy async |
-| Tasks | Celery + Redis, psycopg2 + NullPool (sync only) |
+| Tasks | Celery + RabbitMQ, psycopg2 + NullPool (sync only) |
 | Vector | Agentset API |
 | LLM | OpenAI gpt-4o-mini |
-| Frontend | Next.js 14, Tailwind, TypeScript |
+| Frontend | Next.js 14, Tailwind, TypeScript, SWR |
 
 ---
 
@@ -48,48 +54,44 @@ Every document has a `role`:
 
 | Role | Description | Examples |
 |---|---|---|
-| `template` | Reference / pattern document | Job description, FRD template, rubric |
-| `source` | Working / raw document | Resumes, meeting notes, raw info files |
+| `template` | Reference / pattern / requirements document | Requirements doc, FRD template, rubric, policy |
+| `source` | Working / raw document to be evaluated or used | Meeting notes, raw info, candidate documents |
 
-Default: `source`. User selects role at upload time via a toggle in the UI.
+Default: `source`. User selects role at upload time via toggle.
 
 ---
 
 ## 5. Analysis Types
 
-### 5.1 `fit_analysis` (HR Use Case)
-- **Templates**: Job description(s)
-- **Sources**: Candidate resumes
-- **Process**:
-  1. For each source doc (resume), retrieve chunks
-  2. Retrieve template chunks (JD requirements)
-  3. LLM prompt: compare candidate against JD → verdict + score + reasoning
+Both analysis types are **generic** — they work for any document domain, not just HR.
+
+### 5.1 `fit_analysis`
+- **Templates**: Define requirements, criteria, standards, or reference patterns
+- **Sources**: Documents to be evaluated against the template requirements
+- **LLM prompt**: Generic "document analyst" — evaluates fit based on requirements
 - **Result shape**:
 ```json
 {
   "candidates": [
     {
-      "name": "Jane Doe",
+      "name": "report.pdf",
       "doc_id": 3,
       "verdict": "fit",
       "score": 82,
-      "reasoning": "Strong Python, 4 yrs backend. Missing Kubernetes experience."
+      "reasoning": "Covers all required sections. Missing risk assessment."
     }
   ]
 }
 ```
 
-### 5.2 `doc_generation` (Developer Use Case)
-- **Templates**: FRD template, established pattern doc
-- **Sources**: Raw info files, meeting notes, discussion docs
-- **Process**:
-  1. Retrieve all template chunks (structure, headings, format)
-  2. Retrieve all source chunks (raw content to fill in)
-  3. LLM prompt: generate document matching template structure using source content
+### 5.2 `doc_generation`
+- **Templates**: Provide structure, format, headings, outline
+- **Sources**: Provide raw content, details, information to fill in
+- **LLM prompt**: Technical writer — generates document matching template structure
 - **Result shape**:
 ```json
 {
-  "content": "# Functional Requirement Document\n\n## 1. Overview\n..."
+  "content": "# Project Brief\n\n## 1. Overview\n..."
 }
 ```
 
@@ -98,74 +100,141 @@ Default: `source`. User selects role at upload time via a toggle in the UI.
 ## 6. API Endpoints (v2 additions)
 
 ```
-POST   /documents                        # unchanged, now accepts ?role=source|template
-GET    /documents                        # unchanged, returns role field
-GET    /documents/check?name={filename}  # NEW: 409 if name exists, 200 if free
+GET    /documents/check?name={filename}  # dupe check — MUST be before /{doc_id}
+POST   /documents?role=source|template   # role param added
 
 POST   /sessions/{id}/analyses           # create + queue analysis
   body: { type: "fit_analysis"|"doc_generation" }
-  response: { id, status: "pending", ... }
+  validation: ≥1 indexed template + ≥1 indexed source (4 error cases)
 
 GET    /sessions/{id}/analyses           # list analyses for session
 GET    /analyses/{id}                    # get single analysis (poll for result)
 ```
 
----
-
-## 7. Upload UX Rules
-
-1. **Duplicate check**: Before upload, `GET /documents/check?name=<filename>`. If 409 → show inline warning "File already uploaded" — do not block user but warn.
-2. **Spinner during upload**: Button shows spinner while HTTP POST is in flight.
-3. **Background processing indicator**: After upload succeeds, show a pulsing "Indexing…" chip on the document row until `status` becomes `indexed` or `error`.
+**Cache headers on list endpoints:**
+- `GET /documents` → `Cache-Control: private, max-age=10`
+- `GET /sessions` → `Cache-Control: private, max-age=10`
 
 ---
 
-## 8. Celery Task: `run_analysis`
+## 7. Analysis Pre-flight Validation (4 error cases)
 
 ```python
-# app/tasks/analysis.py
-@celery_app.task(bind=True, base=AnalysisTask, max_retries=2)
-def run_analysis(self, analysis_id: int): ...
-```
+all_templates = [d for d in docs if d.role == "template"]
+all_sources   = [d for d in docs if d.role == "source"]
+templates     = [d for d in all_templates if d.status == "indexed"]
+sources       = [d for d in all_sources if d.status == "indexed"]
 
-- Uses sync SQLAlchemy + psycopg2 (same pattern as `ingest_document`)
-- Updates `analyses.status` → `running` on start, `done`/`error` on finish
-- `on_failure`: sets `status=error`, writes `error_msg`
-
----
-
-## 9. LLM Prompts
-
-### fit_analysis system prompt
-```
-You are a recruitment analyst. Given a job description and a candidate resume,
-evaluate fit strictly against the JD requirements.
-Return JSON only: {"verdict":"fit"|"unfit","score":0-100,"reasoning":"<2-3 sentences>"}
-```
-
-### doc_generation system prompt
-```
-You are a technical writer. Given template documents (showing structure and format)
-and source documents (raw content), produce a complete document that follows the
-template structure exactly, populated with content from the source documents.
-Return the full document as markdown.
+if not all_templates: raise HTTPException(422, "This session has no template documents...")
+if not templates:     raise HTTPException(422, f"Template documents not indexed yet: {[d.name...]}")
+if not all_sources:   raise HTTPException(422, "This session has no source documents...")
+if not sources:       raise HTTPException(422, f"Source documents not indexed yet: {[d.name...]}")
 ```
 
 ---
 
-## 10. Frontend Routes (v2)
+## 8. Celery Analysis Task — Critical Patterns
+
+### Task Registration
+```python
+# celery_app.py — BOTH modules required
+include=["app.tasks.ingest", "app.tasks.analysis"]
+```
+Missing → "Received unregistered task of type 'app.tasks.analysis.run_analysis'" — task silently discarded.
+
+### JSONB Updates — Use ORM, Not text()
+```python
+# WRONG — causes "syntax error at ':'" from SQLAlchemy bind-param parser:
+db.execute(text("UPDATE analyses SET result=:r::jsonb WHERE id=:id"), ...)
+
+# CORRECT — ORM handles JSONB serialization from Python dict:
+from sqlalchemy import update
+db.execute(
+    update(AnalysisModel)
+    .where(AnalysisModel.id == analysis_id)
+    .values(status="done", result=result_dict)
+)
+db.commit()
+```
+
+---
+
+## 9. Pydantic Schema — UUID Field
+
+```python
+# WRONG — Pydantic v2 rejects UUID object with "Input should be a valid string":
+class AnalysisOut(BaseModel):
+    session_id: str
+
+# CORRECT:
+import uuid
+class AnalysisOut(BaseModel):
+    session_id: uuid.UUID
+```
+Frontend receives it as string via JSON serialization — TypeScript type stays `string`.
+
+---
+
+## 10. Frontend Architecture (v2)
+
+### Timeline Merge Pattern
+```typescript
+// chat/[id]/page.tsx
+type TimelineItem =
+  | { kind: "message"; data: Message }
+  | { kind: "analysis"; data: Analysis };
+
+function buildTimeline(messages: Message[], analyses: Analysis[]): TimelineItem[] {
+  return [
+    ...messages.map(m => ({ kind: "message" as const, data: m })),
+    ...analyses.map(a => ({ kind: "analysis" as const, data: a })),
+  ].sort((a, b) =>
+    new Date(a.data.created_at).getTime() - new Date(b.data.created_at).getTime()
+  );
+}
+```
+
+### SWR Pattern
+```typescript
+// Conditional poll: active only when data has pending/processing items
+const { data, mutate } = useSWR("documents", listDocuments, {
+  refreshInterval: (data) =>
+    data?.some(d => d.status === "pending" || d.status === "processing") ? 5000 : 0,
+  dedupingInterval: 2000,
+});
+
+// Optimistic update after mutation:
+mutate((prev = []) => [newDoc, ...prev], false); // false = don't revalidate yet
+setTimeout(() => mutate(), 2000);               // revalidate after short delay
+```
+
+### useAnalysis Hook (simplified in v2)
+```typescript
+// Returns created analysis immediately (status=pending).
+// Page's own listAnalyses polling handles status updates.
+const run = async (sessionId, type): Promise<Analysis> => {
+  const created = await createAnalysis(sessionId, type);
+  return created;  // caller adds to analyses state; polling picks up from there
+};
+```
+
+---
+
+## 11. Frontend Routes (v2)
 
 | Route | Component | Purpose |
 |---|---|---|
-| `/documents` | `DocumentsPage` | Upload (with role + dupe check), list |
-| `/sessions/[id]` | `SessionPage` | Chat + "Run Analysis" panel |
-| `/sessions/[id]/analysis/[aid]` | `AnalysisPage` | View analysis result |
+| `/documents` | `DocumentsPage` | Upload (role + dupe check), SWR list |
+| `/chat` | `ChatPage` | SWR session list with template+source counts |
+| `/chat/[id]` | `ChatSessionPage` | Chat + analyses merged timeline |
+| `/chat/[id]/analysis/[aid]` | `AnalysisResultPage` | Full analysis result, auto-polls pending/running |
 
 ---
 
-## 11. Naming Collision Blacklist (inherited from v1)
+## 12. Naming Collision Blacklist (inherited from v1)
 
 - Never import `Session` ORM model without aliasing: `from app.models.session import Session as SessionModel`
 - Never use `timeout=` in `aio_pika.connect_robust`; use `connection_timeout=`
 - Celery tasks: no `asyncio.run()`, no `AsyncSession`
 - Alembic env.py: use psycopg2 URL, not asyncpg
+- Never use `text()` DML for JSONB updates; use ORM `update().values()`

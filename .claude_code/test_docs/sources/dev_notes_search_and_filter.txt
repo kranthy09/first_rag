@@ -1,0 +1,101 @@
+Meeting notes + task breakdown - Search & Filter Feature
+Written by: Aisha (junior dev)
+Sprint: 12 | March 2026
+Notes are rough, cleaning up later
+
+---
+
+Context:
+Had a call with the PM and she wants better search on the documents page. Right now there's just a list with no way to find anything. She specifically said "I uploaded 50 resumes last week and had to scroll through everything to find the senior candidates". So we need filtering and search.
+
+What the PM asked for:
+- search box to filter documents by filename
+- filter by status (indexed, processing, error, pending)
+- filter by role (template or source) -- this is new from the last sprint
+- filter by date range (uploaded between X and Y)
+- sort by name, date, size, status
+- "clear all filters" button
+- the count of results shown somewhere ("Showing 12 of 47 documents")
+
+What I think we need technically:
+
+Frontend side:
+- a filter bar component above the document table
+- the filters should be URL params so the page is shareable/bookmarkable
+- useSearchParams hook from next/navigation for reading URL params
+- debounced search input (don't hit API on every keystroke, wait 300ms)
+- all filtering should happen client-side first (fast) since data is already loaded
+- if dataset is huge (>500 docs), then we do server-side filtering via query params
+
+the filter state to track:
+- searchQuery: string
+- statusFilter: string[] (multi-select)
+- roleFilter: string[] (multi-select)
+- dateFrom: string | null
+- dateTo: string | null
+- sortBy: "name" | "created_at" | "size_bytes" | "status"
+- sortDir: "asc" | "desc"
+
+backend side (if we do server-side):
+- GET /documents needs to accept query params
+- ?search=resume&status=indexed&role=source&sort=created_at&dir=desc&from=2026-01-01&to=2026-03-31
+- pagination: ?page=1&limit=20
+- response should include total count: { items: [...], total: 47, page: 1, pages: 3 }
+
+SQLAlchemy query changes:
+- add .filter(Document.name.ilike(f"%{search}%")) for search
+- add .filter(Document.status.in_(status_list)) for status
+- add .filter(Document.role.in_(role_list)) for role
+- add .filter(Document.created_at >= date_from) for date range
+- add .order_by() for sorting
+- add .offset() and .limit() for pagination
+
+client side filtering approach (simpler for MVP):
+- load all documents once into state
+- apply filters in useMemo to avoid recalculating on every render
+- useMemo depends on [documents, filters]
+- filtered list is what gets passed to DocumentTable
+
+filter components i need to build:
+- SearchInput: text input with clear button, debounced
+- StatusFilter: checkboxes or multi-select dropdown for pending/processing/indexed/error
+- RoleFilter: checkboxes for source/template
+- DateRangePicker: two date inputs (from/to), maybe use native date input first
+- SortControl: dropdown for sort field + button to toggle asc/desc
+
+things to discuss:
+- do we want URL params or just local state? URL params are better UX (shareable links)
+- client-side vs server-side filtering: client is simpler now, server-side for scale
+- do we need saved filters? (save a set of filters and recall them later) PM didn't ask but would be nice
+- should the filter bar be collapsible on mobile?
+
+open questions:
+1. what happens if you filter to 0 results? show "no documents match your filters" with clear button
+2. should search be case sensitive? no, definitely case-insensitive
+3. can you sort by multiple columns? keep it simple, single column sort for now
+4. do we persist filter state in localStorage? probably not needed for MVP
+
+UI/UX notes from PM call:
+- filters should be visible, not hidden in a menu
+- active filters should be clearly indicated (highlighted chips/badges showing active filters)
+- easy to clear individual filters or all at once
+- result count is important - PM really wants to see "showing X of Y"
+- table should maintain column widths while filtering (no layout jumps)
+- loading state while applying server-side filters (if we go that route)
+
+implementation plan i sketched:
+step 1: add SearchInput to documents page, client-side filtering only (1 day)
+step 2: add StatusFilter and RoleFilter (0.5 days)
+step 3: add sort controls to table headers (1 day)
+step 4: date range filter (0.5 days)
+step 5: URL param sync (1 day)
+step 6: if needed, server-side filtering + pagination (2 days)
+
+acceptance criteria (from PM):
+- can search for a document by partial name
+- can filter by one or more statuses simultaneously
+- can filter by role (template/source)
+- can sort by name and date (ascending and descending)
+- result count is visible
+- filters can be cleared individually and all at once
+- page URL reflects active filters (so link is shareable)

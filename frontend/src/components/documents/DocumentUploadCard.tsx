@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, DragEvent, ChangeEvent } from "react";
-import { uploadDocument, getDocumentStatus } from "@/lib/api";
+import { checkDuplicate, uploadDocument } from "@/lib/api";
 import type { Document } from "@/types";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -11,20 +11,34 @@ interface DocumentUploadCardProps {
   onError: (msg: string) => void;
 }
 
+type Role = "source" | "template";
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function DocumentUploadCard({ onUploaded, onError }: DocumentUploadCardProps) {
+export function DocumentUploadCard({
+  onUploaded,
+  onError,
+}: DocumentUploadCardProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
+  const [role, setRole] = useState<Role>("source");
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
 
-  function pickFile(f: File) {
+  async function pickFile(f: File) {
     setFile(f);
+    setDuplicateWarning(null);
+    try {
+      const result = await checkDuplicate(f.name);
+      if (result.duplicate) setDuplicateWarning(f.name);
+    } catch {
+      // ignore — don't block upload on check failure
+    }
   }
 
   function handleChange(e: ChangeEvent<HTMLInputElement>) {
@@ -41,21 +55,11 @@ export function DocumentUploadCard({ onUploaded, onError }: DocumentUploadCardPr
     if (!file) return;
     setUploading(true);
     try {
-      const doc = await uploadDocument(file);
+      const doc = await uploadDocument(file, role);
       onUploaded(doc);
       setFile(null);
+      setDuplicateWarning(null);
       if (inputRef.current) inputRef.current.value = "";
-      // Poll until not pending/processing
-      const poll = setInterval(async () => {
-        try {
-          const status = await getDocumentStatus(doc.id);
-          if (status !== "pending" && status !== "processing") {
-            clearInterval(poll);
-          }
-        } catch {
-          clearInterval(poll);
-        }
-      }, 3000);
     } catch (err) {
       onError(err instanceof Error ? err.message : "Upload failed");
     } finally {
@@ -65,14 +69,44 @@ export function DocumentUploadCard({ onUploaded, onError }: DocumentUploadCardPr
 
   return (
     <Card title="Upload Document">
+      {/* Role toggle */}
+      <div className="flex items-center gap-2 mb-3">
+        {(["source", "template"] as const).map((r) => (
+          <button
+            key={r}
+            type="button"
+            onClick={() => setRole(r)}
+            className={[
+              "px-3 py-1 text-xs font-mono rounded border transition-colors",
+              role === r
+                ? "bg-gray-900 text-white border-gray-900"
+                : "border-gray-300 text-gray-600 hover:border-gray-500",
+            ].join(" ")}
+          >
+            {r === "source" ? "Source" : "Template"}
+          </button>
+        ))}
+        <span className="text-xs font-mono text-gray-400 ml-1">
+          {role === "template"
+            ? "Reference / pattern document"
+            : "Working document"}
+        </span>
+      </div>
+
+      {/* Drop zone */}
       <div
         onDrop={handleDrop}
-        onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragOver(true);
+        }}
         onDragLeave={() => setDragOver(false)}
         onClick={() => inputRef.current?.click()}
         className={[
           "border-2 border-dashed rounded p-8 text-center cursor-pointer",
-          dragOver ? "border-gray-500 bg-gray-50" : "border-gray-200 hover:border-gray-400",
+          dragOver
+            ? "border-gray-500 bg-gray-50"
+            : "border-gray-200 hover:border-gray-400",
         ].join(" ")}
       >
         <input
@@ -93,12 +127,17 @@ export function DocumentUploadCard({ onUploaded, onError }: DocumentUploadCardPr
           </p>
         )}
       </div>
+
+      {/* Duplicate warning */}
+      {duplicateWarning && (
+        <p className="mt-2 text-xs font-mono text-amber-600">
+          A file named &quot;{duplicateWarning}&quot; is already uploaded. You
+          can still proceed.
+        </p>
+      )}
+
       <div className="mt-4 flex justify-end">
-        <Button
-          onClick={handleUpload}
-          disabled={!file}
-          loading={uploading}
-        >
+        <Button onClick={handleUpload} disabled={!file} loading={uploading}>
           Upload
         </Button>
       </div>

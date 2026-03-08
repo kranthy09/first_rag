@@ -1,0 +1,93 @@
+Dev notes - Notification Service work items
+Author: Ravi (junior dev)
+Date: March 2026
+Status: rough brain dump, needs cleanup
+
+---
+
+ok so the main thing we need is notifications. users are complaining they don't know whats happening in the system. right now there's zero feedback loop. backend does stuff and user has no idea.
+
+what we need basically:
+- send email when something finishes (like when a file is indexed)
+- send email if something breaks (error state)
+- maybe in-app toast would be nice too but email first
+- admin should get notified when a new user signs up (if we add auth later)
+
+the trigger points i identified from looking at the code:
+1. document status changes to "indexed" -> notify uploader
+2. document status changes to "error" -> notify uploader with error detail
+3. analysis job completes (fit_analysis or doc_generation) -> notify whoever started it
+4. analysis job fails -> notify with reason
+
+for the email stuff:
+- we're not using any email provider yet
+- SendGrid seems easiest, they have a good python SDK
+- alternatively AWS SES is cheaper at scale
+- we need templates for each notification type (html emails look better)
+- subject lines should be clear like "Your document 'resume.pdf' is ready" not generic
+
+database side:
+- i think we need a notifications table
+- columns: id, user_id (null for now since no auth), type, title, body, read_at, created_at
+- or maybe just store the event log and derive notifications from it
+- actually for now since there's no user system, maybe just log to a notifications table and show in UI
+- we can wire email later when auth is added
+
+in-app notifications:
+- a bell icon in the navbar would be nice
+- badge count showing unread count
+- dropdown with last 10 notifications
+- click to mark read
+- link to relevant page (click on "document indexed" goes to /documents, click on analysis done goes to /sessions/x/analysis/y)
+
+API endpoints we probably need:
+- GET /notifications (list, maybe paginated, with ?unread=true filter)
+- POST /notifications/:id/read (mark as read)
+- POST /notifications/read-all (mark all read)
+- DELETE /notifications/:id (maybe, if user wants to dismiss)
+
+frontend component ideas:
+- NotificationBell component in the header/sidebar
+- NotificationDropdown that shows on click
+- each item has an icon based on type (check for success, x for error, info for general)
+- unread items have a blue dot or bold text
+- maybe a separate /notifications page for full history
+
+websockets vs polling:
+- websockets would be real-time but complex to set up
+- polling every 15-30 seconds is simpler
+- since we already poll document status, same approach works
+- SSE (server-sent events) is middle ground, simpler than websockets, still real-time
+
+celery integration:
+- after marking doc as indexed in ingest_document task, also create notification record
+- same pattern in analysis task when status goes to done or error
+- the notification creation is just a DB insert, fast and safe to do in celery task
+
+notification types we need to define:
+- DOC_INDEXED = "doc_indexed"
+- DOC_ERROR = "doc_error"
+- ANALYSIS_DONE = "analysis_done"
+- ANALYSIS_ERROR = "analysis_error"
+
+priority: email is p1, in-app is p2, real-time is p3
+
+things to ask senior dev:
+- should notifications be async (celery) or sync inline with task?
+- do we want to support multiple channels per notification? (email + in-app)
+- retention policy? how long to keep old notifications?
+- if we add auth, how do we backfill user_id on notifications?
+
+edge cases i noticed:
+- what if the same doc fails 3 times (retries)? send one email total, not one per retry
+- batch processing: if 10 docs uploaded at once, dont send 10 separate emails, batch them
+- if user has no email set (no auth yet), just store in DB
+- notification for analysis should link directly to result page
+
+rough implementation order:
+1. notifications table + model
+2. service layer: create_notification() helper
+3. hook into ingest task and analysis task
+4. REST endpoints for listing/marking read
+5. NotificationBell UI component
+6. email integration with SendGrid (later)

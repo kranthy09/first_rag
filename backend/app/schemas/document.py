@@ -8,6 +8,7 @@ class DocumentOut(BaseModel):
     name: str
     mime_type: str
     size_bytes: int
+    role: str
     agentset_namespace_id: str | None
     status: str
     created_at: datetime

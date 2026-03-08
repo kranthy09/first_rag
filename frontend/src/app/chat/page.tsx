@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
+import useSWR from "swr";
 import { listSessions, listDocuments, createSession, deleteSession } from "@/lib/api";
 import type { Session, Document } from "@/types";
 import { PageLayout } from "@/components/layout/PageLayout";
@@ -22,9 +23,6 @@ let toastSeq = 0;
 
 export default function ChatPage() {
   const router = useRouter();
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [documents, setDocuments] = useState<Document[]>([]);
-  const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [newName, setNewName] = useState("");
   const [selectedDocs, setSelectedDocs] = useState<number[]>([]);
@@ -36,15 +34,19 @@ export default function ChatPage() {
     setToasts((t) => [...t, { id, message, type }]);
   }
 
-  useEffect(() => {
-    Promise.all([listSessions(), listDocuments()])
-      .then(([s, d]) => {
-        setSessions(s);
-        setDocuments(d);
-      })
-      .catch(() => addToast("Failed to load data", "error"))
-      .finally(() => setLoading(false));
-  }, []);
+  const { data: sessions = [], isLoading: sessionsLoading, mutate: mutateSessions } = useSWR<Session[]>(
+    "sessions",
+    listSessions,
+    { dedupingInterval: 5000 }
+  );
+
+  const { data: documents = [], isLoading: docsLoading } = useSWR<Document[]>(
+    "documents",
+    listDocuments,
+    { dedupingInterval: 10000 }
+  );
+
+  const loading = sessionsLoading || docsLoading;
 
   async function handleCreate() {
     if (!newName.trim() || selectedDocs.length === 0) return;
@@ -62,7 +64,7 @@ export default function ChatPage() {
   async function handleDelete(id: string) {
     try {
       await deleteSession(id);
-      setSessions((s) => s.filter((x) => x.id !== id));
+      mutateSessions((s = []) => s.filter((x) => x.id !== id), false);
       addToast("Session deleted", "success");
     } catch (err) {
       addToast(err instanceof Error ? err.message : "Delete failed", "error");
@@ -104,8 +106,16 @@ export default function ChatPage() {
                       {session.name}
                     </p>
                     <p className="text-xs text-gray-400 font-mono mt-0.5">
-                      {session.doc_ids.length} doc{session.doc_ids.length !== 1 ? "s" : ""} ·{" "}
-                      {new Date(session.updated_at).toLocaleDateString()}
+                      {(() => {
+                        const sd = documents.filter((d) =>
+                          session.doc_ids.includes(d.id)
+                        );
+                        const t = sd.filter((d) => d.role === "template").length;
+                        const s = sd.filter((d) => d.role === "source").length;
+                        return sd.length > 0
+                          ? `${t} template${t !== 1 ? "s" : ""}, ${s} source${s !== 1 ? "s" : ""} · ${new Date(session.updated_at).toLocaleDateString()}`
+                          : `${session.doc_ids.length} docs · ${new Date(session.updated_at).toLocaleDateString()}`;
+                      })()}
                     </p>
                   </div>
                   <Button

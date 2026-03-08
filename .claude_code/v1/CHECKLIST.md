@@ -1,6 +1,6 @@
 # CHECKLIST.md — Build Checklist: RAG Portal
 
-> Tick = implemented and verified. Phase 4 items remain.
+> All Phases 1–4 complete and verified in production.
 
 ---
 
@@ -77,45 +77,52 @@
 
 ### UI Components (`src/components/ui/`)
 - [x] Button, Input, Badge, Card, Spinner, Table, Modal, Toast (8 components)
+- [x] Skeleton — loading placeholder rows
+- [x] ErrorBoundary — wraps page sections, shows friendly error card
 
 ### Document Components
-- [x] `DocumentUploadCard` — drag-drop, polls status post-upload
-- [x] `DocumentTable` — status badge per row, delete with Modal confirmation
+- [x] `DocumentUploadCard` — drag-drop, role toggle (Template/Source), duplicate check, upload spinner
+- [x] `DocumentTable` — role badge, status badge, animated "Indexing…" for pending/processing, delete confirm modal
 - [x] `StatusBadge` — maps status → Badge variant
 
 ### Chat Components
-- [x] `DocumentSelector` — checkboxes, indexed-only filter
-- [x] `ChatWindow` — auto-scroll to bottom
-- [x] `MessageBubble` — user (right) vs assistant (left)
+- [x] `DocumentSelector` — role-grouped sections (Templates / Sources), group checkboxes, indeterminate state
+- [x] `ChatWindow` — auto-scroll to bottom, thinking bubble (animated dots + "Searching documents…")
+- [x] `MessageBubble` — user (right) vs assistant (left), ReactMarkdown rendering for assistant messages
 - [x] `CitationList` — collapsible; each citation clickable → `CitationModal`
-- [x] `CitationModal` — full chunk rendered with `react-markdown` + `remark-gfm` + `rehype-raw`
+- [x] `CitationModal` — full chunk rendered with `react-markdown` + `remark-gfm` + `rehype-raw` + KaTeX
 - [x] `QuestionInput` — auto-resize, Enter=send, Shift+Enter=newline
 
 ### Pages
-- [x] `/documents` — upload card + table, auto-refresh every 5s when pending/processing
-- [x] `/chat` — sessions list, New Session modal with DocumentSelector
-- [x] `/chat/[id]` — full chat UI, optimistic message append
+- [x] `/documents` — upload card + table, SWR-cached, auto-refresh when pending/processing
+- [x] `/chat` — sessions list showing template+source counts, New Session modal with role-grouped DocumentSelector
+- [x] `/chat/[id]` — full chat UI, optimistic message append, thinking bubble, "Run Analysis" button
 
 ### Packages
 - [x] `react-markdown@^9.0.1`, `remark-gfm@^4.0.0`, `rehype-raw@^7.0.0`
+- [x] `remark-math@^6.0.0`, `rehype-katex@^7.0.0`, `katex@^0.16.0`
+- [x] `swr@^2.2.5`
 
 ---
 
-## Phase 4 — Polish & Production Hardening
+## Phase 4 — Polish & Production Hardening ✓
 
 ### Backend
-- [ ] `app/middleware/logging.py` — structlog request middleware: method, path, status_code, duration_ms
-- [ ] `app/middleware/errors.py` — global exception handler → JSON `{error, detail, path}`
-- [ ] `main.py` lifespan — startup validation: env vars + DB/Redis ping → `services_ready` or crash
-- [ ] `tasks/ingest.py` — `on_failure` Celery callback; structured log at each stage with task_id
+- [x] `app/middleware/logging.py` — structlog request middleware: method, path, status_code, duration_ms
+- [x] `app/middleware/errors.py` — global exception handler → JSON `{error, detail, path}`; validation + SQLAlchemy handlers
+- [x] `main.py` lifespan — startup validation: env vars + DB/Redis ping → `services_ready` or crash
+- [x] `tasks/ingest.py` — `on_failure` Celery callback, structured logs at every step with task_id
+- [x] `_normalize_mime(file_name, browser_mime)` — extension-based MIME, overrides unreliable browser MIME
+- [x] `_raise_for_status(resp, step)` — logs Agentset error body (status + text) before raise
 
 ### Frontend
-- [ ] KaTeX math: `remark-math` + `rehype-katex` in `package.json`; `katex/dist/katex.min.css` in `layout.tsx`; plugins wired in `CitationList.tsx`
-- [ ] Error boundary component wrapping `/documents` and `/chat/[id]`
-- [ ] `useToast` hook + `ToastContainer` in `layout.tsx`; trigger: upload success/error, delete, session create, message error
-- [ ] Loading skeletons: document table rows, message list
-- [ ] Empty states: no documents (upload CTA), no sessions (new session CTA), no messages ("Ask a question")
+- [x] KaTeX math: `remark-math` + `rehype-katex`; `katex/dist/katex.min.css` in `layout.tsx`
+- [x] ErrorBoundary wrapping `/documents` and `/chat/[id]`
+- [x] Toast notifications: upload success/error, delete, session create, message error
+- [x] Loading skeletons: document table rows, message list
+- [x] Empty states: no documents (upload CTA), no sessions (new session CTA), no messages ("Ask a question to get started")
 
 ### Infra
-- [ ] `Makefile`: `up`, `down`, `migrate`, `logs`, `worker`, `shell`
-- [ ] `README.md`: quick start (5 commands), env table, ASCII architecture, API reference, troubleshooting
+- [x] `Makefile`: `up`, `down`, `build`, `migrate`, `logs`, `worker`, `shell`, `restart`, `ps`
+- [x] `README.md`: quick start (5 commands), env table, ASCII architecture, API reference, troubleshooting
+- [x] `.gitignore`: covers `.env`, `node_modules`, `__pycache__`, `.next`, `venv`, build artifacts

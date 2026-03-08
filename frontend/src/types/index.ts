@@ -3,6 +3,7 @@ export interface Document {
   name: string;
   mime_type: string;
   size_bytes: number;
+  role: "source" | "template";
   agentset_namespace_id: string | null;
   status: "pending" | "processing" | "indexed" | "error";
   created_at: string;
@@ -35,4 +36,30 @@ export interface Message {
 
 export interface SessionWithMessages extends Session {
   messages: Message[];
+}
+
+export interface FitCandidate {
+  name: string;
+  doc_id: number;
+  verdict: "fit" | "unfit";
+  score: number;
+  reasoning: string;
+}
+
+export interface FitAnalysisResult {
+  candidates: FitCandidate[];
+}
+
+export interface DocGenerationResult {
+  content: string;
+}
+
+export interface Analysis {
+  id: number;
+  session_id: string;
+  type: "fit_analysis" | "doc_generation";
+  status: "pending" | "running" | "done" | "error";
+  result: FitAnalysisResult | DocGenerationResult | null;
+  error_msg: string | null;
+  created_at: string;
 }

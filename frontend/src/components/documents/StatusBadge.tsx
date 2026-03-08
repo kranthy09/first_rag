@@ -4,14 +4,15 @@ interface StatusBadgeProps {
   status: string;
 }
 
-const statusMap: Record<string, { variant: "gray" | "green" | "yellow" | "red"; label: string }> = {
-  pending: { variant: "gray", label: "Pending" },
-  processing: { variant: "yellow", label: "Processing" },
-  indexed: { variant: "green", label: "Indexed" },
-  error: { variant: "red", label: "Error" },
-};
-
 export function StatusBadge({ status }: StatusBadgeProps) {
-  const config = statusMap[status] ?? { variant: "gray", label: status };
-  return <Badge variant={config.variant}>{config.label}</Badge>;
+  if (status === "pending" || status === "processing") {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs font-mono text-amber-600">
+        <span className="animate-pulse">Indexing&hellip;</span>
+      </span>
+    );
+  }
+  if (status === "indexed") return <Badge variant="green">Indexed</Badge>;
+  if (status === "error") return <Badge variant="red">Error</Badge>;
+  return <Badge variant="gray">{status}</Badge>;
 }

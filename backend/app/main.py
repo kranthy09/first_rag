@@ -16,7 +16,7 @@ from app.middleware.errors import (
     validation_exception_handler,
 )
 from app.middleware.logging import LoggingMiddleware
-from app.routers import chat, documents, health, sessions
+from app.routers import analyses, chat, documents, health, sessions
 
 logger = structlog.get_logger()
 
@@ -88,6 +88,8 @@ def create_app() -> FastAPI:
     app.include_router(documents.router, prefix="/documents", tags=["documents"])
     app.include_router(sessions.router, prefix="/sessions", tags=["sessions"])
     app.include_router(chat.router, prefix="/sessions", tags=["chat"])
+    # analyses router handles /sessions/{id}/analyses AND /analyses/{id}
+    app.include_router(analyses.router)
 
     return app
 

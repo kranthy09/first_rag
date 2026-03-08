@@ -6,6 +6,7 @@ import type { Document } from "@/types";
 import { Table } from "@/components/ui/Table";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
+import { Badge } from "@/components/ui/Badge";
 import { StatusBadge } from "./StatusBadge";
 
 interface DocumentTableProps {
@@ -37,9 +38,18 @@ export function DocumentTable({ documents, onDeleted, onError }: DocumentTablePr
   const columns = [
     { key: "name", label: "Name" },
     {
+      key: "role",
+      label: "Role",
+      render: (row: Row) => (
+        <Badge variant={row.role === "template" ? "gray" : "blue"}>
+          {row.role as string}
+        </Badge>
+      ),
+    },
+    {
       key: "status",
       label: "Status",
-      render: (row: Row) => <StatusBadge status={row.status} />,
+      render: (row: Row) => <StatusBadge status={row.status as string} />,
     },
     {
       key: "mime_type",

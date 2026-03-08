@@ -1,3 +1,4 @@
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -19,6 +20,72 @@ POLL_INTERVAL = 5
 POLL_TIMEOUT = 300
 
 DONE_STATUSES = {"COMPLETED", "FAILED", "CANCELLED"}
+
+# Map file extensions to MIME types Agentset accepts.
+# Using extension (not browser-supplied Content-Type) is reliable because
+# browsers often send "application/octet-stream" or add "; charset=UTF-8".
+_EXT_TO_MIME: dict[str, str] = {
+    ".pdf":      "application/pdf",
+    ".txt":      "text/plain",
+    ".md":       "text/markdown",
+    ".markdown": "text/markdown",
+    ".docx": (
+        "application/vnd.openxmlformats-officedocument"
+        ".wordprocessingml.document"
+    ),
+    ".doc":  "application/msword",
+    ".pptx": (
+        "application/vnd.openxmlformats-officedocument"
+        ".presentationml.presentation"
+    ),
+    ".xlsx": (
+        "application/vnd.openxmlformats-officedocument"
+        ".spreadsheetml.sheet"
+    ),
+    ".xls":      "application/vnd.ms-excel",
+    ".csv":      "text/csv",
+    ".html":     "text/html",
+    ".htm":      "text/html",
+    ".json":     "application/json",
+    ".xml":      "text/xml",
+    ".rtf":      "application/rtf",
+    ".epub":     "application/epub+zip",
+}
+
+# MIME types browsers emit that are too generic for Agentset validation.
+_GENERIC_MIME = {"application/octet-stream", "binary/octet-stream", ""}
+
+
+def _normalize_mime(file_name: str, browser_mime: str) -> str:
+    """Return a clean MIME type Agentset can validate.
+
+    Priority:
+    1. Extension-derived type (most reliable).
+    2. Browser-supplied type with charset/params stripped.
+    3. Fallback to text/plain for unrecognised generic types.
+    """
+    ext = os.path.splitext(file_name.lower())[1]
+    if ext in _EXT_TO_MIME:
+        return _EXT_TO_MIME[ext]
+
+    # Strip "; charset=UTF-8" and similar parameters browsers append.
+    clean = browser_mime.split(";")[0].strip().lower()
+    if clean in _GENERIC_MIME:
+        return "text/plain"
+    return clean
+
+
+def _raise_for_status(resp: httpx.Response, step: str) -> None:
+    """Raise HTTPStatusError with full Agentset response body logged."""
+    if resp.is_error:
+        logger.error(
+            "agentset_api_error",
+            step=step,
+            status_code=resp.status_code,
+            url=str(resp.url),
+            body=resp.text,
+        )
+        resp.raise_for_status()
 
 
 def _sync_engine():
@@ -79,7 +146,7 @@ def ingest_document(self, doc_id: int) -> dict:
     engine = _sync_engine()
     headers = {"Authorization": f"Bearer {settings.AGENTSET_API_KEY}"}
 
-    # Session 1: load doc, extract fields, mark processing
+    # Session 1: load doc and mark processing
     with Session(engine) as db:
         doc = db.get(Document, doc_id)
         if doc is None:
@@ -89,8 +156,10 @@ def ingest_document(self, doc_id: int) -> dict:
 
         file_data: bytes = bytes(doc.file_data)
         file_name: str = doc.name
-        mime_type: str = doc.mime_type
         existing_namespace_id: str | None = doc.agentset_namespace_id
+
+        # Normalize MIME here so we store/log the resolved type.
+        mime_type: str = _normalize_mime(file_name, doc.mime_type)
 
         db.execute(
             update(Document)
@@ -98,7 +167,12 @@ def ingest_document(self, doc_id: int) -> dict:
             .values(status="processing")
         )
         db.commit()
-    log.info("step_load_doc", existing_namespace_id=existing_namespace_id)
+
+    log.info(
+        "step_load_doc",
+        mime_type=mime_type,
+        existing_namespace_id=existing_namespace_id,
+    )
 
     try:
         # Step 1 — create namespace (skip on retry if already created)
@@ -115,7 +189,7 @@ def ingest_document(self, doc_id: int) -> dict:
                 },
                 timeout=30,
             )
-            resp.raise_for_status()
+            _raise_for_status(resp, "create_namespace")
             namespace_id = resp.json()["data"]["id"]
             log.info("step_namespace_created", namespace_id=namespace_id)
 
@@ -138,7 +212,7 @@ def ingest_document(self, doc_id: int) -> dict:
             },
             timeout=30,
         )
-        resp.raise_for_status()
+        _raise_for_status(resp, "create_presigned_url")
         upload_resp = resp.json()["data"]
         presigned_url: str = upload_resp["url"]
         file_key: str = upload_resp["key"]
@@ -151,7 +225,7 @@ def ingest_document(self, doc_id: int) -> dict:
             headers={"Content-Type": mime_type},
             timeout=120,
         )
-        put_resp.raise_for_status()
+        _raise_for_status(put_resp, "upload_file")
         log.info("step_file_uploaded")
 
         # Step 4 — create ingest job
@@ -167,7 +241,7 @@ def ingest_document(self, doc_id: int) -> dict:
             },
             timeout=30,
         )
-        resp.raise_for_status()
+        _raise_for_status(resp, "create_ingest_job")
         job_id: str = resp.json()["data"]["id"]
         log.info("step_ingest_job_created", job_id=job_id)
 
@@ -185,7 +259,7 @@ def ingest_document(self, doc_id: int) -> dict:
                 headers=headers,
                 timeout=30,
             )
-            resp.raise_for_status()
+            _raise_for_status(resp, "poll_ingest_job")
             job_status = resp.json()["data"]["status"]
             log.info("step_poll_ingest_job", status=job_status)
 
